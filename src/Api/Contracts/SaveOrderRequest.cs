@@ -1,6 +1,7 @@
 namespace Api.Contracts;
 
-public sealed record SaveOrderLineRequest(
+//приймає від клієнта
+public sealed record SaveOrderLineRequest( 
     string ProductId,
     decimal Price,
     int Quantity

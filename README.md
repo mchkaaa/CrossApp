@@ -155,7 +155,6 @@ dotnet run --project src/Cli -- import
 
 **Або запуск із перевизначенням в один рядок:**
 
-<<<<<<< HEAD
 CROSSAPP_DATA_PATH=/tmp/data dotnet run --project src/Cli -- export
 
 
@@ -223,8 +222,33 @@ curl -i -X DELETE http://localhost:5080/api/orders/ORD-1001
 ```bash
 dotnet test
 ```
-=======
 CROSSAPP_DATA_PATH=/tmp/data 
 
 dotnet run --project src/Cli -- export
->>>>>>> ba19d1dce371a4f8eb8f2a69b98f17e1917dc4f4
+
+
+
+## Лабораторна робота 11: EF Core + SQLite
+
+### Конфігурація підключення
+У src/Api/appsettings.json (та через змінні середовища) використовується ключ ConnectionStrings:AppDb зі значенням "Data Source=data/app.db". Відносний шлях перетворюється в абсолютний від ContentRootPath проєкту Api, а каталог створюється автоматично при старті застосунку. Файли бази даних (*.db, *.db-shm, *.db-wal) додано до .gitignore і не зберігаються в репозиторії; натомість у репозиторії зберігаються файли міграцій у src/Infrastructure/Migrations/.
+
+### Команди міграцій
+Виконуються з кореневої папки рішення (CrossApp):
+
+# Створити міграцію
+dotnet ef migrations add <MigrationName> --project src/Infrastructure --startup-project src/Api
+
+# Застосувати міграції до бази даних
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+
+# Переглянути список міграцій
+dotnet ef migrations list --project src/Infrastructure --startup-project src/Api
+
+# Видалити останню незастосовану міграцію
+dotnet ef migrations remove --project src/Infrastructure --startup-project src/Api
+
+### Як скинути базу даних
+1. Зупини запущений процес Api (Ctrl+C).
+2. Видали файл бази даних src/Api/data/app.db (та app.db-shm, app.db-wal, якщо вони є).
+3. Повторно застосуй міграції через dotnet ef database update --project src/Infrastructure --startup-project src/Api (або просто запусти dotnet run --project src/Api у режимі Development — міграції застосуються автоматично).
