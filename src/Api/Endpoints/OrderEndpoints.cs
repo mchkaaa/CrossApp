@@ -6,7 +6,7 @@ using Core.Abstractions;
 using CrossApp.Core;
 using CrossApp.Core.Domain;
 using Microsoft.AspNetCore.Http.HttpResults;
-
+using Contracts;
 namespace Api.Endpoints;
 
 public static class OrderEndpoints
@@ -18,24 +18,28 @@ public static class OrderEndpoints
     // Метод розширення, який підключає всі маршрути замовлень у Program.cs
     public static void MapOrders(this WebApplication app)
     {
-        // Спільний префікс для всіх маршрутів + групування 
+        // Спільний префікс для всіх маршрутів + групування
         var group = app.MapGroup("/api/orders").WithTags("Orders");
 
-        // 1. GET /api/orders — список з пагінацією та пошуком
-        // Параметри page, pageSize, search, customerId ASP.NET Core бере з рядка запиту
+        // 1. GET /api/orders — список з пагінацією, пошуком та сортуванням
         group.MapGet("/", (
             IOrderStore store,
+            CancellationToken ct,
             int page = 1,
             int pageSize = 20,
             string? search = null,
-            string? customerId = null) =>
+            string? customerId = null,
+            string? sortBy = null,
+            bool desc = false) =>
         {
-            page = Math.Max(1, page); 
-            pageSize = Math.Clamp(pageSize, 1, 100); // розмір сторінки в межах від 1 до 100
+            ct.ThrowIfCancellationRequested();
+
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 100);
 
             IEnumerable<Order> query = store.List();
 
-            // Фільтрація за ID клієнта 
+            // Фільтрація за ID клієнта
             if (!string.IsNullOrWhiteSpace(customerId))
             {
                 var cid = customerId.Trim();
@@ -52,10 +56,25 @@ public static class OrderEndpoints
                     o.Status.ToString().Contains(term, StringComparison.OrdinalIgnoreCase));
             }
 
-            var filtered = query.ToList();
-            var total = filtered.Count; // загальна кількість знайдених записів (для пагінації на клієнті)
+            // Сортування на боці API
+            query = (sortBy?.Trim().ToLowerInvariant()) switch
+            {
+                "id" => desc ? query.OrderByDescending(o => o.Id) : query.OrderBy(o => o.Id),
+                "customer" or "customerid" => desc
+                    ? query.OrderByDescending(o => o.CustomerId)
+                    : query.OrderBy(o => o.CustomerId),
+                "status" => desc
+                    ? query.OrderByDescending(o => o.Status.ToString())
+                    : query.OrderBy(o => o.Status.ToString()),
+                "total" => desc ? query.OrderByDescending(o => o.Total) : query.OrderBy(o => o.Total),
+                _ => desc ? query.OrderByDescending(o => o.Id) : query.OrderBy(o => o.Id)
+            };
 
-            // Беремо потрібну сторінку і перетворюємо доменні об'єкти в DTO
+            ct.ThrowIfCancellationRequested();
+
+            var filtered = query.ToList();
+            var total = filtered.Count;
+
             var items = filtered
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
@@ -70,8 +89,8 @@ public static class OrderEndpoints
         {
             var found = store.GetById(id);
             return found is not null
-                ? TypedResults.Ok(found.ToApiDto(OrderLinesCache.GetValueOrDefault(found.Id))) // 200 OK
-                : TypedResults.NotFound(); // 404 Not Found
+                ? TypedResults.Ok(found.ToApiDto(OrderLinesCache.GetValueOrDefault(found.Id)))
+                : TypedResults.NotFound();
         });
 
         // Додатковий маршрут: повертає лише ID та пораховану суму конкретного замовлення
@@ -84,15 +103,13 @@ public static class OrderEndpoints
             return TypedResults.Ok<object>(new { id = found.Id, total = found.Total });
         });
 
-        // 3. POST /api/orders — створення нового замовлення (request береться з JSON-тіла)
+        // 3. POST /api/orders — створення нового замовлення
         group.MapPost("/", Results<Created<OrderResponseDto>, ValidationProblem> (
             SaveOrderRequest request, IOrderStore store) =>
         {
-            // Генеруємо унікальний ID формату ORD-XXXXXX
             var id = "ORD-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(3)).ToUpperInvariant();
             var total = request.CalculateTotal();
 
-            // Створюємо доменну сутність Order через фабричний метод Core
             var created = Order.Create(id, request.CustomerId.Trim(), total);
             created.IsActive = request.IsActive;
 
@@ -103,18 +120,17 @@ public static class OrderEndpoints
             store.Add(created);
             OrderLinesCache[created.Id] = lines;
 
-            // Повертаємо 201 Created, заголовок Location та створений DTO
             return TypedResults.Created($"/api/orders/{created.Id}", created.ToApiDto(lines));
         })
-        .AddEndpointFilter<ValidationFilter<SaveOrderRequest>>(); // перед виконанням перевіряє JSON через FluentValidation (400 при помилці)
+        .AddEndpointFilter<ValidationFilter<SaveOrderRequest>>();
 
-        // 4. PUT /api/orders/{id} — повне оновлення замовлення (ідемпотентна операція)
+        // 4. PUT /api/orders/{id} — повне оновлення замовлення
         group.MapPut("/{id}", Results<Ok<OrderResponseDto>, NotFound, ValidationProblem> (
             string id, SaveOrderRequest request, IOrderStore store) =>
         {
             var existing = store.GetById(id);
             if (existing is null)
-                return TypedResults.NotFound(); // 404, якщо такого замовлення немає
+                return TypedResults.NotFound();
 
             var total = request.CalculateTotal();
             var replacement = Order.Create(existing.Id, request.CustomerId.Trim(), total);
@@ -127,9 +143,9 @@ public static class OrderEndpoints
             store.Update(replacement);
             OrderLinesCache[replacement.Id] = lines;
 
-            return TypedResults.Ok(replacement.ToApiDto(lines)); // 200 OK
+            return TypedResults.Ok(replacement.ToApiDto(lines));
         })
-        .AddEndpointFilter<ValidationFilter<SaveOrderRequest>>(); // валідація вхідного DTO до входу в метод
+        .AddEndpointFilter<ValidationFilter<SaveOrderRequest>>();
 
         // Додатковий маршрут: підтвердження замовлення (переводить статус Draft -> Confirmed)
         group.MapPost("/{id}/confirm", Results<Ok<OrderResponseDto>, NotFound> (string id, IOrderStore store) =>
@@ -138,7 +154,6 @@ public static class OrderEndpoints
             if (existing is null)
                 return TypedResults.NotFound();
 
-            // Якщо статус вже не Draft, кидаємо DomainException -> DomainExceptionHandler перетворить його на 409 Conflict
             if (existing.Status != OrderStatus.Draft)
                 throw new DomainException($"Неможливо підтвердити замовлення {id} у статусі {existing.Status}.");
 
@@ -153,10 +168,10 @@ public static class OrderEndpoints
         {
             var removed = store.Remove(id);
             if (!removed)
-                return TypedResults.NotFound(); // 404, якщо вже видалено або не існувало
+                return TypedResults.NotFound();
 
             OrderLinesCache.TryRemove(id, out _);
-            return TypedResults.NoContent(); // 204 No Content (успішно видалено, тіло відповіді порожнє)
+            return TypedResults.NoContent();
         });
     }
 }

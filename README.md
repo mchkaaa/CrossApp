@@ -252,3 +252,103 @@ dotnet ef migrations remove --project src/Infrastructure --startup-project src/A
 1. Зупини запущений процес Api (Ctrl+C).
 2. Видали файл бази даних src/Api/data/app.db (та app.db-shm, app.db-wal, якщо вони є).
 3. Повторно застосуй міграції через dotnet ef database update --project src/Infrastructure --startup-project src/Api (або просто запусти dotnet run --project src/Api у режимі Development — міграції застосуються автоматично).
+
+
+# CrossApp — Лабораторна робота №12 (Blazor-клієнт до власного API)
+
+## Опис рішення та архітектура
+
+Кросплатформний застосунок для керування замовленнями (Orders) із розділенням на доменний шар, доступ до даних через SQLite, REST API та клієнтські застосунки:
+
+* src/Core — доменні сутності (Order, OrderStatus), бізнес-правила та абстракції (IOrderStore, DomainException).
+* src/Infrastructure — збереження даних у SQLite через Entity Framework Core (AppDbContext, EfOrderStore).
+* src/Contracts — спільні DTO та моделі контрактів (OrderResponseDto, OrderLineDto, SaveOrderRequest, SaveOrderLineRequest, PagedResult<T>, ApiResult, ValidationProblemResponse).
+* src/Api — ASP.NET Core Minimal API (/api/orders), валідація FluentValidation (400 Bad Request), обробка бізнес-конфліктів (409 Conflict), OpenAPI/Scalar та CORS.
+* src/Cli — консольний клієнт.
+* src/Web — браузерний клієнт на Blazor Web App (.NET 10), який працює виключно через HTTP-контракт API без посилань на Infrastructure і без прямого доступу до бази даних.
+
+---
+
+## Режим виконання Blazor та CORS
+
+### Обраний шаблон і місце виконання коду
+Проєкт src/Web створено шаблоном Blazor Web App у режимі InteractiveServer (--interactivity Server --all-interactive):
+* Увесь C#-код компонентів (Orders.razor, OrderEdit.razor) та типізованого клієнта OrdersApiClient виконується на сервері Web (http://localhost:5090).
+* Браузер отримує початкову розмітку та обмінюється подіями UI й оновленнями DOM із сервером Web через постійне з'єднання SignalR.
+* HTTP-запити від OrdersApiClient до src/Api (http://localhost:5080) відбуваються server-to-server (між сервером Web і сервером Api).
+
+### Навіщо налаштовано CORS у src/Api
+* У режимі Interactive Server браузерний механізм CORS не блокує звернення HttpClient до Api, оскільки запит надсилає не браузер, а серверний процес Web.
+* Натомість у Blazor WebAssembly (WASM) або будь-якому іншому SPA-клієнті C#/JS-код виконується безпосередньо в браузері користувача. Оскільки Web (http://localhost:5090) і Api (http://localhost:5080) мають різні порти (різні origin), браузер блокуватиме запити без дозволу сервера.
+* Тому в src/Api налаштовано політику CORS (WithOrigins(webOrigin), AllowAnyHeader(), AllowAnyMethod()) з підключенням app.UseCors("web") до мапінгу маршрутів /api/orders, щоб API підтримував як InteractiveServer, так і браузерні WASM-клієнти.
+
+---
+
+## Спільний проєкт src/Contracts: плюси і мінуси зв'язування
+
+* Плюси:
+  * Єдина точка істини для DTO запитів, відповідей, пагінації та помилок між Api і Web.
+  * Перевірка типів на етапі компіляції — зміна назви чи типу поля одразу підсвічується компілятором в обох проєктах.
+  * Відсутність дублювання коду моделей і менший ризик розбіжностей серіалізації JSON.
+* Мінуси:
+  * Жорсткіше зв'язування (compile-time coupling) між сервером і клієнтом: будь-яка зміна контракту вимагає синхронного оновлення та перезбірки обох сторін.
+  * Для публічних або незалежних зовнішніх клієнтів таке зв'язування не підходить — там потрібне окреме версіонування API та незалежні клієнтські моделі.
+
+---
+
+## Ключі конфігурації
+
+Жодна адреса сервера не захардкоджена у .razor чи .cs файлах — усі URL задаються через конфігурацію:
+
+1. src/Web/appsettings.json — базова адреса API для AddHttpClient<OrdersApiClient>:
+{
+  "Api": {
+    "BaseUrl": "http://localhost:5080"
+  }
+}
+
+2. src/Api/appsettings.json — дозволений origin вебклієнта для політики CORS:
+{
+  "Cors": {
+    "WebOrigin": "http://localhost:5090"
+  }
+}
+
+---
+
+## Збірка, тестування та запуск
+
+### 1. Збірка та запуск тестів
+dotnet build
+dotnet test
+
+### 2. Запуск двох процесів (у двох окремих терміналах)
+
+Термінал 1 — запуск REST API (порт 5080):
+dotnet run --project src/Api --urls http://localhost:5080
+* Інтерактивна документація Scalar UI: http://localhost:5080/scalar/v1
+
+Термінал 2 — запуск Blazor Web App (порт 5090):
+dotnet run --project src/Web --urls http://localhost:5090
+* Сторінка списку замовлень: http://localhost:5090/orders
+
+---
+
+## Реалізований функціонал UI (src/Web)
+
+* Список замовлень (/orders):
+  * Відображення таблиці замовлень (ID, клієнт, статус, кількість позицій, загальна сума, активність).
+  * Стан завантаження (Завантаження...) та повідомлення для порожньої колекції (Замовлень ще немає.).
+  * Пошук (search) та сортування (sortBy, desc) на боці API через query-параметри GET /api/orders.
+  * Видалення замовлення з двокроковим підтвердженням (Видалити -> Підтвердити / Скасувати) і оновленням списку без повного перезавантаження сторінки.
+  * Скасування попередніх незавершених HTTP-запитів через CancellationTokenSource при зміні параметрів пошуку/сортування або швидкому переході між сторінками.
+* Створення та редагування (/orders/new та /orders/{id}):
+  * Єдина форма для створення (POST /api/orders) та редагування (PUT /api/orders/{id}) із динамічним додаванням і видаленням позицій замовлення та автопідрахунком суми.
+  * Клієнтська валідація через EditForm + DataAnnotationsValidator і відображення серверних помилок валідації (400 Bad Request з переліком полів).
+  * Обробка помилок: неіснуючий запис (404 Not Found), конфлікт бізнес-логіки (409 Conflict) та недоступний сервер API (HttpRequestException).
+
+---
+
+## Скріншот списку замовлень
+
+![Список замовлень у Blazor Web App](docs/orders-list.jpg)

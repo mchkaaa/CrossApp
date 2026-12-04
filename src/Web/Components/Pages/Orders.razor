@@ -1,0 +1,208 @@
+@page "/orders"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject OrdersApiClient Api
+
+<PageTitle>Замовлення</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1>Замовлення</h1>
+    <a class="btn btn-primary" href="/orders/new">Створити замовлення</a>
+</div>
+
+<div class="row g-2 mb-3">
+    <div class="col-md-5">
+        <input class="form-control"
+               placeholder="Пошук за ID, клієнтом або статусом..."
+               @bind="_search"
+               @bind:event="oninput"
+               @onkeyup="HandleSearchKeyUp" />
+    </div>
+    <div class="col-md-3">
+        <select class="form-select" @bind="_sortBy" @bind:after="ReloadAsync">
+            <option value="">Сортування: за замовчуванням</option>
+            <option value="id">ID замовлення</option>
+            <option value="customer">Клієнт</option>
+            <option value="status">Статус</option>
+            <option value="total">Сума</option>
+        </select>
+    </div>
+    <div class="col-md-2">
+        <div class="form-check mt-2">
+            <input class="form-check-input" type="checkbox" id="sortDesc"
+                   @bind="_desc" @bind:after="ReloadAsync" />
+            <label class="form-check-label" for="sortDesc">За спаданням</label>
+        </div>
+    </div>
+    <div class="col-md-2 d-grid">
+        <button class="btn btn-outline-secondary" @onclick="ReloadAsync">Оновити</button>
+    </div>
+</div>
+
+@if (_error is not null)
+{
+    <div class="alert alert-danger">@_error</div>
+}
+else if (_isLoading)
+{
+    <p><em>Завантаження...</em></p>
+}
+else if (_orders is null || _orders.Count == 0)
+{
+    <div class="alert alert-info">Замовлень ще немає.</div>
+}
+else
+{
+    <table class="table table-striped align-middle">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Клієнт</th>
+                <th>Статус</th>
+                <th>Позицій</th>
+                <th>Сума</th>
+                <th>Активне</th>
+                <th class="text-end">Дії</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var order in _orders)
+            {
+                <tr>
+                    <td><strong>@order.Id</strong></td>
+                    <td>@order.CustomerId</td>
+                    <td>@order.Status</td>
+                    <td>@order.Lines.Count</td>
+                    <td>@order.Total.ToString("0.00")</td>
+                    <td>@(order.IsActive ? "Так" : "Ні")</td>
+                    <td class="text-end">
+                        <a class="btn btn-sm btn-outline-primary me-1" href="@($"/orders/{order.Id}")">
+                            Редагувати
+                        </a>
+
+                        @if (_pendingDeleteId == order.Id)
+                        {
+                            <button class="btn btn-sm btn-danger me-1"
+                                    disabled="@_isDeleting"
+                                    @onclick="() => ConfirmDeleteAsync(order.Id)">
+                                Підтвердити
+                            </button>
+                            <button class="btn btn-sm btn-secondary"
+                                    disabled="@_isDeleting"
+                                    @onclick="CancelDelete">
+                                Скасувати
+                            </button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-sm btn-outline-danger"
+                                    @onclick="() => AskDelete(order.Id)">
+                                Видалити
+                            </button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private IReadOnlyList<OrderResponseDto>? _orders;
+    private bool _isLoading = true;
+    private bool _isDeleting;
+    private string? _error;
+    private string? _pendingDeleteId;
+
+    private string _search = "";
+    private string _sortBy = "";
+    private bool _desc;
+
+    private CancellationTokenSource? _cts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadOrdersAsync();
+    }
+
+    private CancellationToken ResetToken()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        return _cts.Token;
+    }
+
+    private async Task ReloadAsync()
+    {
+        await LoadOrdersAsync();
+    }
+
+    private async Task HandleSearchKeyUp(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await LoadOrdersAsync();
+        }
+    }
+
+    private async Task LoadOrdersAsync()
+    {
+        var ct = ResetToken();
+        _isLoading = true;
+        _error = null;
+
+        var result = await Api.ListAsync(
+            page: 1,
+            pageSize: 50,
+            search: _search,
+            sortBy: _sortBy,
+            desc: _desc,
+            ct: ct
+        );
+
+        if (ct.IsCancellationRequested)
+            return;
+
+        _isLoading = false;
+
+        if (!result.Ok || result.Data is null)
+        {
+            _error = result.Message ?? "Не вдалося завантажити замовлення.";
+            return;
+        }
+
+        _orders = result.Data.Items;
+    }
+
+    private void AskDelete(string id) => _pendingDeleteId = id;
+    private void CancelDelete() => _pendingDeleteId = null;
+
+    private async Task ConfirmDeleteAsync(string id)
+    {
+        var ct = ResetToken();
+        _isDeleting = true;
+        _error = null;
+
+        var result = await Api.DeleteAsync(id, ct);
+        if (ct.IsCancellationRequested)
+            return;
+
+        _isDeleting = false;
+        _pendingDeleteId = null;
+
+        if (!result.Ok)
+        {
+            _error = result.Message ?? "Не вдалося видалити замовлення.";
+            return;
+        }
+
+        await LoadOrdersAsync();
+    }
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+    }
+}

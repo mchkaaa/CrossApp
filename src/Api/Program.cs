@@ -2,6 +2,7 @@ using Api.Contracts;
 using Api.Endpoints;
 using Api.Infrastructure;
 using Api.Validation;
+using Contracts;
 using Core.Abstractions;
 using FluentValidation;
 using Infrastructure;
@@ -24,6 +25,16 @@ builder.Services.AddExceptionHandler<DomainExceptionHandler>();
 
 // Реєструємо валідатор FluentValidation як Scoped (створюється на кожен HTTP-запит)
 builder.Services.AddScoped<IValidator<SaveOrderRequest>, SaveOrderRequestValidator>();
+
+// Налаштовуємо CORS-політику для Web-клієнта
+var webOrigin = builder.Configuration["Cors:WebOrigin"] ?? "http://localhost:5090";
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("web", policy =>
+        policy.WithOrigins(webOrigin)
+              .AllowAnyHeader()
+              .AllowAnyMethod());
+});
 
 // Беремо рядок підключення з конфігурації та будуємо шлях до БД від ContentRootPath
 var rawConnectionString = builder.Configuration.GetConnectionString("AppDb") ?? "Data Source=data/app.db";
@@ -48,6 +59,9 @@ app.UseExceptionHandler();
 
 // Перетворює порожні відповіді з кодами помилок (наприклад, 404 Not Found) на стандартний JSON ProblemDetails
 app.UseStatusCodePages();
+
+// Підключаємо CORS до мапінгу маршрутів
+app.UseCors("web");
 
 // Документацію та інтерактивний інтерфейс Scalar вмикаємо ТІЛЬКИ в режимі розробки (заради безпеки)
 if (app.Environment.IsDevelopment())

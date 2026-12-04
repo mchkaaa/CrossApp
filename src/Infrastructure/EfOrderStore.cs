@@ -8,9 +8,13 @@ namespace Infrastructure;
 
 public sealed class EfOrderStore(AppDbContext db) : IOrderStore
 {
+    // Перетворюємо рядок з таблиці БД (OrderRow) на доменну сутність Order
     private static Order ToDomain(OrderRow row)
     {
+        // Перевіряємо доменні правила для Id, CustomerId і Total через фабричний метод
         var validOrder = Order.Create(row.Id, row.CustomerId, row.Total);
+
+        // Збираємо повний OrderDto (додаємо IsActive і Status з рядка БД) і відновлюємо Order
         return Order.FromDto(new OrderDto(
             validOrder.Id,
             validOrder.CustomerId,
@@ -19,6 +23,7 @@ public sealed class EfOrderStore(AppDbContext db) : IOrderStore
             validOrder.Total));
     }
 
+    // Перетворюємо доменну сутність Order назад на рядок таблиці OrderRow для запису в БД
     private static OrderRow ToRow(Order item) => new()
     {
         Id = item.Id,
@@ -31,10 +36,10 @@ public sealed class EfOrderStore(AppDbContext db) : IOrderStore
     public IReadOnlyList<Order> List() =>
         db.Orders
             .AsNoTracking()
-            .Include(o => o.Lines)
-            .OrderBy(o => o.Id)
-            .AsEnumerable()
-            .Select(ToDomain)
+            .Include(o => o.Lines)  // Підвантажуємо пов'язані позиції замовлення (1:N) разом із замовленням
+            .OrderBy(o => o.Id)  // LINQ to Entities: сортування виконується в SQL на боці бази даних
+            .AsEnumerable()  // Межа переходу: далі працюємо вже з колекцією в пам'яті C#, а не з SQL
+            .Select(ToDomain)  // LINQ to Objects: перетворюємо кожен OrderRow у доменну сутність Order
             .ToList();
 
     public Order? GetById(string id) =>
@@ -54,11 +59,11 @@ public sealed class EfOrderStore(AppDbContext db) : IOrderStore
     public void Update(Order item)
     {
         var row = db.Orders.Single(o => o.Id == item.Id);
-        row.CustomerId = item.CustomerId;
+        row.CustomerId = item.CustomerId; // з домену в рядок бд
         row.IsActive = item.IsActive;
         row.Status = item.Status;
         row.Total = item.Total;
-        db.SaveChanges();
+        db.SaveChanges(); //перекладає ці зміни в SQL-запит
     }
 
     public bool Remove(string id)
@@ -76,8 +81,8 @@ public sealed class EfOrderStore(AppDbContext db) : IOrderStore
         db.Orders
             .AsNoTracking()
             .Include(o => o.Lines)
-            .AsEnumerable()
-            .Select(ToDomain)
-            .Where(predicate)
+            .AsEnumerable()  // Переходимо в пам'ять C#
+            .Select(ToDomain)  // Перетворюємо кожен OrderRow у доменний Order
+            .Where(predicate) // Фільтруємо вже у пам'яті за переданою умовою-предикатом
             .ToList();
 }

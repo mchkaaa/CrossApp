@@ -1,0 +1,203 @@
+@page "/orders/new"
+@page "/orders/{Id}"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject OrdersApiClient Api
+@inject NavigationManager Nav
+
+<PageTitle>@(_isEdit ? $"Редагування {Id}" : "Нове замовлення")</PageTitle>
+
+<h1>@(_isEdit ? $"Редагування замовлення {Id}" : "Нове замовлення")</h1>
+
+@if (_loadingInitial)
+{
+    <p><em>Завантаження замовлення...</em></p>
+}
+else if (_notFoundError is not null)
+{
+    <div class="alert alert-warning">@_notFoundError</div>
+    <a class="btn btn-secondary" href="/orders">Назад до списку</a>
+}
+else
+{
+    @if (_generalError is not null)
+    {
+        <div class="alert alert-danger">@_generalError</div>
+    }
+
+    @if (_serverFieldErrors is { Count: > 0 })
+    {
+        <div class="alert alert-danger">
+            <strong>Помилки валідації сервера:</strong>
+            <ul class="mb-0 mt-1">
+                @foreach (var entry in _serverFieldErrors)
+                {
+                    <li><strong>@entry.Key:</strong> @string.Join("; ", entry.Value)</li>
+                }
+            </ul>
+        </div>
+    }
+
+    <EditForm Model="_model" OnValidSubmit="HandleValidSubmit">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+
+        <div class="mb-3">
+            <label class="form-label">ID клієнта</label>
+            <InputText class="form-control" @bind-Value="_model.CustomerId" />
+            <ValidationMessage For="() => _model.CustomerId" />
+        </div>
+
+        <div class="form-check mb-3">
+            <InputCheckbox class="form-check-input" id="isActiveCheck" @bind-Value="_model.IsActive" />
+            <label class="form-check-label" for="isActiveCheck">Активне замовлення</label>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h5 class="mb-0">Позиції замовлення</h5>
+            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="AddLine">
+                + Додати позицію
+            </button>
+        </div>
+
+        <table class="table table-bordered align-middle">
+            <thead>
+                <tr>
+                    <th>ID товару</th>
+                    <th>Ціна</th>
+                    <th>Кількість</th>
+                    <th>Сума позиції</th>
+                    <th style="width: 90px;"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (var i = 0; i < _model.Lines.Count; i++)
+                {
+                    var index = i;
+                    var line = _model.Lines[index];
+                    <tr>
+                        <td>
+                            <InputText class="form-control" @bind-Value="line.ProductId" />
+                            <ValidationMessage For="() => line.ProductId" />
+                        </td>
+                        <td>
+                            <InputNumber class="form-control" @bind-Value="line.Price" />
+                            <ValidationMessage For="() => line.Price" />
+                        </td>
+                        <td>
+                            <InputNumber class="form-control" @bind-Value="line.Quantity" />
+                            <ValidationMessage For="() => line.Quantity" />
+                        </td>
+                        <td>@((line.Price * line.Quantity).ToString("0.00"))</td>
+                        <td class="text-center">
+                            @if (_model.Lines.Count > 1)
+                            {
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-danger"
+                                        @onclick="() => RemoveLine(index)">
+                                    ✕
+                                </button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <div class="mb-3">
+            <strong>Загальна сума: @_model.CalculatedTotal.ToString("0.00")</strong>
+        </div>
+
+        <button type="submit" class="btn btn-success me-2" disabled="@_submitting">
+            @(_submitting ? "Збереження..." : "Зберегти")
+        </button>
+        <a class="btn btn-outline-secondary" href="/orders">Скасувати</a>
+    </EditForm>
+}
+
+@code {
+    [Parameter] public string? Id { get; set; }
+
+    private bool _isEdit => !string.IsNullOrWhiteSpace(Id);
+    private bool _loadingInitial;
+    private bool _submitting;
+    private string? _notFoundError;
+    private string? _generalError;
+    private Dictionary<string, string[]>? _serverFieldErrors;
+
+    private OrderFormModel _model = new();
+    private CancellationTokenSource? _cts;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+
+        _notFoundError = null;
+        _generalError = null;
+        _serverFieldErrors = null;
+
+        if (!_isEdit)
+        {
+            _model = new OrderFormModel();
+            _loadingInitial = false;
+            return;
+        }
+
+        _loadingInitial = true;
+        var result = await Api.GetByIdAsync(Id!, ct);
+        if (ct.IsCancellationRequested)
+            return;
+
+        _loadingInitial = false;
+
+        if (!result.Ok || result.Data is null)
+        {
+            _notFoundError = result.Message ?? "Замовлення не знайдено.";
+            return;
+        }
+
+        _model = OrderFormModel.FromDto(result.Data);
+    }
+
+    private void AddLine() => _model.Lines.Add(new OrderLineFormModel());
+
+    private void RemoveLine(int index)
+    {
+        if (_model.Lines.Count > 1 && index >= 0 && index < _model.Lines.Count)
+            _model.Lines.RemoveAt(index);
+    }
+
+    private async Task HandleValidSubmit()
+    {
+        _submitting = true;
+        _generalError = null;
+        _serverFieldErrors = null;
+
+        var request = _model.ToRequest();
+        var ct = _cts?.Token ?? CancellationToken.None;
+
+        var result = _isEdit
+            ? await Api.UpdateAsync(Id!, request, ct)
+            : await Api.CreateAsync(request, ct);
+
+        _submitting = false;
+
+        if (result.Ok)
+        {
+            Nav.NavigateTo("/orders");
+            return;
+        }
+
+        _generalError = result.Message;
+        _serverFieldErrors = result.Errors;
+    }
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+    }
+}

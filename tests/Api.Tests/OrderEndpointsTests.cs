@@ -1,6 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
-using Api.Contracts;
+using Contracts;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Api.Tests;
@@ -80,13 +80,22 @@ public sealed class OrderEndpointsTests(WebApplicationFactory<Program> factory)
     [Fact]
     public async Task GetOrdersWithPagination_ReturnsItemsAndTotal()
     {
+        for (var i = 0; i < 6; i++)
+        {
+            await _client.PostAsJsonAsync("/api/orders", new SaveOrderRequest(
+                CustomerId: $"CUST-PAGE-{i}",
+                IsActive: true,
+                Lines: [new SaveOrderLineRequest($"PROD-{i}", 50m + i, 1)]
+            ));
+        }
+
         var response = await _client.GetAsync("/api/orders?page=1&pageSize=5");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var paged = await response.Content.ReadFromJsonAsync<PagedResult<OrderResponseDto>>();
 
         Assert.NotNull(paged);
-        Assert.True(paged.Total >= 20);
+        Assert.True(paged.Total >= 6);
         Assert.Equal(5, paged.Items.Count);
     }
 }

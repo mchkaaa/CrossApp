@@ -1,4 +1,4 @@
-using Api.Contracts;
+using Contracts;
 using FluentValidation;
 
 namespace Api.Validation;
@@ -12,7 +12,7 @@ public sealed class SaveOrderRequestValidator : AbstractValidator<SaveOrderReque
             .MaximumLength(50).WithMessage("Ідентифікатор клієнта не може перевищувати 50 символів.");
 
         RuleFor(x => x.Lines)
-            .NotEmpty().WithMessage("Замовлення має містити хоча б один рядок (Lines не може бути порожнім).");
+            .NotEmpty().WithMessage("Замовлення має містити хоча б один рядок.");
 
         RuleForEach(x => x.Lines).ChildRules(line =>
         {
