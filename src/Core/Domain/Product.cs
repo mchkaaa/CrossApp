@@ -19,7 +19,7 @@ public sealed class Product
     public decimal Price { get; }
     public string? Note { get; }
     public int Quantity => _quantity;
-    
+
     // Властивість стану (змінюється лише зсередини класу)
     public ProductStatus Status { get; private set; }
 
@@ -39,10 +39,10 @@ public sealed class Product
     {
         if (string.IsNullOrWhiteSpace(id))
             throw new ArgumentException("Ідентифікатор обов'язковий", nameof(id));
-            
+
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Назва не може бути порожньою", nameof(name));
-            
+
         if (price < 0)
             throw new ArgumentOutOfRangeException(nameof(price), price, "Ціна не може бути від'ємною");
 
@@ -57,7 +57,7 @@ public sealed class Product
     {
         if (amount <= 0)
             throw new ArgumentOutOfRangeException(nameof(amount), amount, "Кількість приходу має бути більшою за нуль");
-            
+
         _quantity += amount;
     }
 
@@ -65,10 +65,10 @@ public sealed class Product
     {
         if (amount <= 0)
             throw new ArgumentOutOfRangeException(nameof(amount), amount, "Кількість видачі має бути більшою за нуль");
-            
+
         if (amount > _quantity)
             throw new InvalidOperationException($"Не можна видати {amount}: залишок товару {Id} = {_quantity}");
-            
+
         _quantity -= amount;
     }
 
@@ -81,7 +81,7 @@ public sealed class Product
             (ProductStatus.Suspended, ProductStatus.Active) => newStatus,
             (ProductStatus.Active, ProductStatus.Discontinued) => newStatus,
             (ProductStatus.Suspended, ProductStatus.Discontinued) => newStatus,
-            
+
             // Якщо намагаються зробити неприпустимий перехід (наприклад, з Discontinued назад в Active)
             _ => throw new InvalidOperationException($"Неможливий перехід товару {Id} зі стану {Status} у {newStatus}")
         };
@@ -89,10 +89,10 @@ public sealed class Product
 
     // Мапінг DTO
     public ProductDto ToDto() => new(Id, Name, Price, Quantity, Note);
-    
+
     public static Product FromDto(ProductDto dto) =>
         Create(dto.Id, dto.Name, dto.Price, dto.Quantity, dto.Note);
 
-    public override string ToString() => 
+    public override string ToString() =>
         $"{Id} | {Name} | {Price} грн | Залишок: {Quantity} шт. | Статус: {Status}";
 }

@@ -1,7 +1,5 @@
 using Core.Abstractions;
 using CrossApp.Core.Domain;
-using System;
-using System.Collections.Generic;
 
 namespace Core.Storage;
 
@@ -39,7 +37,7 @@ public sealed class CachingOrderStore(IOrderStore innerStore) : IOrderStore
         return result;
     }
 
-    public IReadOnlyList<Order> Find(Func<Order, bool> predicate) 
+    public IReadOnlyList<Order> Find(Func<Order, bool> predicate)
         => _innerStore.Find(predicate);
 
     // Доданий метод для відображення реального сховища в консолі

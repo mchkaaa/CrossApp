@@ -20,10 +20,10 @@ public sealed class FileOrderStore(string path) : IOrderStore
         if (File.Exists(_path))
         {
             var dtos = JsonSerializer.Deserialize<List<OrderDto>>(File.ReadAllText(_path)) ?? [];
-            foreach (var dto in dtos) 
-            { 
+            foreach (var dto in dtos)
+            {
                 var order = Order.FromDto(dto); // Мапінг з DTO у Сутність
-                _cache[order.Id] = order; 
+                _cache[order.Id] = order;
             }
         }
         _loaded = true;
@@ -32,21 +32,21 @@ public sealed class FileOrderStore(string path) : IOrderStore
     // Запис на диск після кожної зміни (Атомарний)
     private void Flush()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!); 
-        
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+
         // Генеруємо JSON
         var jsonText = JsonSerializer.Serialize(_cache.Values.Select(o => o.ToDto()).ToList(), Options);
-        
+
         // 1. Пишемо у тимчасовий файл
         var tempPath = _path + ".tmp";
         File.WriteAllText(tempPath, jsonText);
-        
+
         // 2. Атомарно замінюємо оригінальний файл новим
-        File.Move(tempPath, _path, overwrite: true); 
+        File.Move(tempPath, _path, overwrite: true);
     }
 
     public IReadOnlyList<Order> List() { EnsureLoaded(); return _cache.Values.ToList(); }
-    
+
     public Order? GetById(string id) { EnsureLoaded(); return _cache.GetValueOrDefault(id); }
 
     public void Add(Order item)
@@ -55,7 +55,7 @@ public sealed class FileOrderStore(string path) : IOrderStore
         EnsureLoaded();
         if (_cache.ContainsKey(item.Id))
             throw new InvalidOperationException($"Замовлення з id={item.Id} уже існує.");
-            
+
         _cache.Add(item.Id, item);
         Flush();
     }

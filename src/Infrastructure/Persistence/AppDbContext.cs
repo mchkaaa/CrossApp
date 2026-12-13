@@ -20,7 +20,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         order.HasMany(o => o.Lines)  // Одне замовлення може мати багато позицій
             .WithOne(l => l.Order)   // Кожна позиція належить лише одному замовленню
             .HasForeignKey(l => l.OrderId) // Зовнішній ключ у таблиці OrderLines, що вказує на замовлення
-            .OnDelete(DeleteBehavior.Cascade); 
+            .OnDelete(DeleteBehavior.Cascade);
 
         var line = modelBuilder.Entity<OrderLineRow>();
         line.HasKey(l => l.Id);

@@ -1,10 +1,6 @@
-using System;
-using System.Linq;
 using Core.Abstractions;
 using CrossApp.Core.Domain;
 using CrossApp.Core.Events;
-using CrossApp.Core;              // Щоб він побачив DomainException
-using System;
 
 namespace CrossApp.Core.Services;
 
@@ -25,18 +21,18 @@ public sealed class OrderService(IOrderStore store, INotificationSink? sink = nu
     {
         // Використання Func для фільтрації
         var activeOrdersCount = _store.Find(o => o.CustomerId == customerId && o.IsActive).Count;
-        
+
         if (activeOrdersCount >= 3)
         {
             throw new InvalidOperationException($"Клієнт {customerId} вже має {activeOrdersCount} активних замовлень. Ліміт перевищено, нове замовлення заборонено!");
         }
 
         var newOrder = Order.Create(orderId, customerId);
-        
-        _store.Add(newOrder); 
-        
+
+        _store.Add(newOrder);
+
         // Піднімаємо подію ТІЛЬКИ ПІСЛЯ успішного додавання
-        OnChanged(newOrder, OrderChangeKind.Created, 1, 100.0m); 
+        OnChanged(newOrder, OrderChangeKind.Created, 1, 100.0m);
 
         // Сповіщаємо через додатковий інтерфейс (Додаткове завдання 1)
         _sink?.Notify($"[Sink] Замовлення {orderId} успішно збережено в базу.");
@@ -47,47 +43,53 @@ public sealed class OrderService(IOrderStore store, INotificationSink? sink = nu
     // Метод з Action<string> для сповіщення про помилки (Додаткове завдання 2)
     public void ImportOrders(string[] lines, Action<string> logError)
     {
-
         foreach (var line in lines)
         {
             if (string.IsNullOrWhiteSpace(line))
             {
-
                 logError("Пропущено порожній рядок.");
                 continue;
-            }      
-             // Відправляємо успішне повідомлення 
+            }
+
+            // Відправляємо успішне повідомлення
             _sink?.Notify($"[Імпорт] Успішно оброблено рядок: {line}");
         }
     }
 
-    
-public async Task<int> ImportAsync(IOrderImporter importer, string path, CancellationToken ct = default, IProgress<int>? progress = null)
-{
-    ct.ThrowIfCancellationRequested();
-    var added = 0;
-
-    // await foreach для роботи з IAsyncEnumerable
-    await foreach (var item in importer.LoadAsync(path, ct))
+    public async Task<int> ImportAsync(
+        IOrderImporter importer,
+        string path,
+        IProgress<int>? progress = null,
+        CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        await Task.Delay(500, ct);
-        
-        var existing = _store.GetById(item.Id);
-        if (existing != null)
+        var added = 0;
+
+        // await foreach для роботи з IAsyncEnumerable
+        await foreach (var item in importer.LoadAsync(path, ct))
         {
-            if (existing.Status == OrderStatus.Confirmed)
-                throw new DomainException($"Замовлення {item.Id} вже підтверджено.");
-            continue;
+            ct.ThrowIfCancellationRequested();
+            await Task.Delay(500, ct);
+
+            var existing = _store.GetById(item.Id);
+            if (existing != null)
+            {
+                if (existing.Status == OrderStatus.Confirmed)
+                {
+                    throw new DomainException($"Замовлення {item.Id} вже підтверджено.");
+                }
+
+                continue;
+            }
+
+            _store.Add(item);
+            OnChanged(item, OrderChangeKind.Created, 1, item.Total);
+            added++;
+
+            // Звітуємо про прогрес
+            progress?.Report(added);
         }
 
-        _store.Add(item);
-        OnChanged(item, OrderChangeKind.Created, 1, item.Total);
-        added++;
-        
-        // Звітуємо про прогрес
-        progress?.Report(added);
+        return added;
     }
-    return added;
-}
 }

@@ -1,5 +1,3 @@
-using System;
-
 namespace CrossApp.Core.Domain;
 
 public class OrderLine
@@ -12,7 +10,7 @@ public class OrderLine
     {
         if (quantity <= 0)
             throw new ArgumentOutOfRangeException(nameof(quantity), "Кількість у рядку замовлення має бути більшою за нуль");
-            
+
         if (price < 0)
             throw new ArgumentOutOfRangeException(nameof(price), "Ціна не може бути від'ємною");
 

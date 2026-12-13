@@ -2,11 +2,12 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Api.Contracts;
 using Api.Validation;
+using Contracts;
 using Core.Abstractions;
 using CrossApp.Core;
 using CrossApp.Core.Domain;
 using Microsoft.AspNetCore.Http.HttpResults;
-using Contracts;
+
 namespace Api.Endpoints;
 
 public static class OrderEndpoints
@@ -15,13 +16,12 @@ public static class OrderEndpoints
     private static readonly ConcurrentDictionary<string, List<OrderLineDto>> OrderLinesCache =
         new(StringComparer.OrdinalIgnoreCase);
 
-    // Метод розширення, який підключає всі маршрути замовлень у Program.cs
-    public static void MapOrders(this WebApplication app)
+    // Метод розширення, який підключає всі маршрути замовлень до маршрутизатора (наприклад, групи /api/v1)
+    public static IEndpointRouteBuilder MapOrders(this IEndpointRouteBuilder routes)
     {
-        // Спільний префікс для всіх маршрутів + групування
-        var group = app.MapGroup("/api/orders").WithTags("Orders");
+        var group = routes.MapGroup("/orders").WithTags("Orders");
 
-        // 1. GET /api/orders — список з пагінацією, пошуком та сортуванням
+        // 1. GET /api/v1/orders — список з пагінацією, пошуком та сортуванням
         group.MapGet("/", (
             IOrderStore store,
             CancellationToken ct,
@@ -39,14 +39,12 @@ public static class OrderEndpoints
 
             IEnumerable<Order> query = store.List();
 
-            // Фільтрація за ID клієнта
             if (!string.IsNullOrWhiteSpace(customerId))
             {
                 var cid = customerId.Trim();
                 query = query.Where(o => o.CustomerId.Equals(cid, StringComparison.OrdinalIgnoreCase));
             }
 
-            // Пошук за ID замовлення, клієнтом або статусом
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var term = search.Trim();
@@ -56,8 +54,7 @@ public static class OrderEndpoints
                     o.Status.ToString().Contains(term, StringComparison.OrdinalIgnoreCase));
             }
 
-            // Сортування на боці API
-            query = (sortBy?.Trim().ToLowerInvariant()) switch
+            query = sortBy?.Trim().ToLowerInvariant() switch
             {
                 "id" => desc ? query.OrderByDescending(o => o.Id) : query.OrderBy(o => o.Id),
                 "customer" or "customerid" => desc
@@ -84,7 +81,7 @@ public static class OrderEndpoints
             return TypedResults.Ok(new PagedResult<OrderResponseDto>(items, total, page, pageSize));
         });
 
-        // 2. GET /api/orders/{id} — отримання одного замовлення за ID з маршруту
+        // 2. GET /api/v1/orders/{id} — отримання одного замовлення за ID з маршруту
         group.MapGet("/{id}", Results<Ok<OrderResponseDto>, NotFound> (string id, IOrderStore store) =>
         {
             var found = store.GetById(id);
@@ -93,23 +90,28 @@ public static class OrderEndpoints
                 : TypedResults.NotFound();
         });
 
-        // Додатковий маршрут: повертає лише ID та пораховану суму конкретного замовлення
+        // Додатковий маршрут: повертає лише ID та пораховану в Core суму конкретного замовлення
         group.MapGet("/{id}/total", Results<Ok<object>, NotFound> (string id, IOrderStore store) =>
         {
             var found = store.GetById(id);
             if (found is null)
+            {
                 return TypedResults.NotFound();
+            }
 
             return TypedResults.Ok<object>(new { id = found.Id, total = found.Total });
         });
 
-        // 3. POST /api/orders — створення нового замовлення
+        // 3. POST /api/v1/orders — створення нового замовлення (підрахунок суми виконує Core)
         group.MapPost("/", Results<Created<OrderResponseDto>, ValidationProblem> (
             SaveOrderRequest request, IOrderStore store) =>
         {
             var id = "ORD-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(3)).ToUpperInvariant();
-            var total = request.CalculateTotal();
+            var domainLines = request.Lines?
+                .Select(l => new OrderLineAmount(l.Price, l.Quantity))
+                .ToList();
 
+            var total = Order.CalculateTotal(domainLines);
             var created = Order.Create(id, request.CustomerId.Trim(), total);
             created.IsActive = request.IsActive;
 
@@ -120,19 +122,25 @@ public static class OrderEndpoints
             store.Add(created);
             OrderLinesCache[created.Id] = lines;
 
-            return TypedResults.Created($"/api/orders/{created.Id}", created.ToApiDto(lines));
+            return TypedResults.Created($"/api/v1/orders/{created.Id}", created.ToApiDto(lines));
         })
         .AddEndpointFilter<ValidationFilter<SaveOrderRequest>>();
 
-        // 4. PUT /api/orders/{id} — повне оновлення замовлення
+        // 4. PUT /api/v1/orders/{id} — повне оновлення замовлення (підрахунок суми виконує Core)
         group.MapPut("/{id}", Results<Ok<OrderResponseDto>, NotFound, ValidationProblem> (
             string id, SaveOrderRequest request, IOrderStore store) =>
         {
             var existing = store.GetById(id);
             if (existing is null)
+            {
                 return TypedResults.NotFound();
+            }
 
-            var total = request.CalculateTotal();
+            var domainLines = request.Lines?
+                .Select(l => new OrderLineAmount(l.Price, l.Quantity))
+                .ToList();
+
+            var total = Order.CalculateTotal(domainLines);
             var replacement = Order.Create(existing.Id, request.CustomerId.Trim(), total);
             replacement.IsActive = request.IsActive;
 
@@ -152,10 +160,14 @@ public static class OrderEndpoints
         {
             var existing = store.GetById(id);
             if (existing is null)
+            {
                 return TypedResults.NotFound();
+            }
 
             if (existing.Status != OrderStatus.Draft)
+            {
                 throw new DomainException($"Неможливо підтвердити замовлення {id} у статусі {existing.Status}.");
+            }
 
             existing.ChangeStatus(OrderStatus.Confirmed);
             store.Update(existing);
@@ -163,15 +175,19 @@ public static class OrderEndpoints
             return TypedResults.Ok(existing.ToApiDto(OrderLinesCache.GetValueOrDefault(existing.Id)));
         });
 
-        // 5. DELETE /api/orders/{id} — видалення замовлення
+        // 5. DELETE /api/v1/orders/{id} — видалення замовлення
         group.MapDelete("/{id}", Results<NoContent, NotFound> (string id, IOrderStore store) =>
         {
             var removed = store.Remove(id);
             if (!removed)
+            {
                 return TypedResults.NotFound();
+            }
 
             OrderLinesCache.TryRemove(id, out _);
             return TypedResults.NoContent();
         });
+
+        return routes;
     }
 }

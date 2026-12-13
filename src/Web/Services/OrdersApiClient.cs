@@ -1,5 +1,5 @@
+using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using Contracts;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -7,6 +7,8 @@ namespace Web.Services;
 
 public sealed class OrdersApiClient(HttpClient http)
 {
+    private const string BaseOrdersPath = "api/v1/orders";
+
     public async Task<ApiDataResult<PagedResult<OrderResponseDto>>> ListAsync(
         int page = 1,
         int pageSize = 20,
@@ -19,12 +21,14 @@ public sealed class OrdersApiClient(HttpClient http)
         {
             var query = new Dictionary<string, string?>
             {
-                ["page"] = page.ToString(),
-                ["pageSize"] = pageSize.ToString()
+                ["page"] = page.ToString(CultureInfo.InvariantCulture),
+                ["pageSize"] = pageSize.ToString(CultureInfo.InvariantCulture)
             };
 
             if (!string.IsNullOrWhiteSpace(search))
+            {
                 query["search"] = search.Trim();
+            }
 
             if (!string.IsNullOrWhiteSpace(sortBy))
             {
@@ -32,7 +36,7 @@ public sealed class OrdersApiClient(HttpClient http)
                 query["desc"] = desc ? "true" : "false";
             }
 
-            var url = QueryHelpers.AddQueryString("api/orders", query);
+            var url = QueryHelpers.AddQueryString(BaseOrdersPath, query);
             var data = await http.GetFromJsonAsync<PagedResult<OrderResponseDto>>(url, ct);
 
             return new ApiDataResult<PagedResult<OrderResponseDto>>(
@@ -57,13 +61,22 @@ public sealed class OrdersApiClient(HttpClient http)
     {
         try
         {
-            var response = await http.GetAsync($"api/orders/{Uri.EscapeDataString(id)}", ct);
+            var response = await http.GetAsync($"{BaseOrdersPath}/{Uri.EscapeDataString(id)}", ct);
 
             if (response.StatusCode == HttpStatusCode.NotFound)
-                return new ApiDataResult<OrderResponseDto>(false, Message: $"Замовлення '{id}' не знайдено (404).");
+            {
+                var problem = await TryReadProblemAsync(response, ct);
+                return new ApiDataResult<OrderResponseDto>(
+                    false,
+                    Message: problem?.Detail ?? problem?.Title ?? $"Замовлення '{id}' не знайдено (404)."
+                );
+            }
 
             if (!response.IsSuccessStatusCode)
-                return new ApiDataResult<OrderResponseDto>(false, Message: $"Сервер повернув {(int)response.StatusCode}.");
+            {
+                var failed = await ParseErrorAsync(response, ct);
+                return new ApiDataResult<OrderResponseDto>(false, Message: failed.Message, Errors: failed.Errors);
+            }
 
             var dto = await response.Content.ReadFromJsonAsync<OrderResponseDto>(ct);
             return dto is null
@@ -84,16 +97,16 @@ public sealed class OrdersApiClient(HttpClient http)
     }
 
     public Task<ApiResult> CreateAsync(SaveOrderRequest request, CancellationToken ct = default) =>
-        SendAsync(HttpMethod.Post, "api/orders", request, ct);
+        SendAsync(HttpMethod.Post, BaseOrdersPath, request, ct);
 
     public Task<ApiResult> UpdateAsync(string id, SaveOrderRequest request, CancellationToken ct = default) =>
-        SendAsync(HttpMethod.Put, $"api/orders/{Uri.EscapeDataString(id)}", request, ct);
+        SendAsync(HttpMethod.Put, $"{BaseOrdersPath}/{Uri.EscapeDataString(id)}", request, ct);
 
     public Task<ApiResult> ConfirmAsync(string id, CancellationToken ct = default) =>
-        SendEmptyBodyAsync(HttpMethod.Post, $"api/orders/{Uri.EscapeDataString(id)}/confirm", ct);
+        SendEmptyBodyAsync(HttpMethod.Post, $"{BaseOrdersPath}/{Uri.EscapeDataString(id)}/confirm", ct);
 
     public Task<ApiResult> DeleteAsync(string id, CancellationToken ct = default) =>
-        SendEmptyBodyAsync(HttpMethod.Delete, $"api/orders/{Uri.EscapeDataString(id)}", ct);
+        SendEmptyBodyAsync(HttpMethod.Delete, $"{BaseOrdersPath}/{Uri.EscapeDataString(id)}", ct);
 
     private async Task<ApiResult> SendAsync<T>(HttpMethod method, string url, T payload, CancellationToken ct)
     {
@@ -106,7 +119,9 @@ public sealed class OrdersApiClient(HttpClient http)
 
             using var response = await http.SendAsync(request, ct);
             if (response.IsSuccessStatusCode)
+            {
                 return new ApiResult(true);
+            }
 
             return await ParseErrorAsync(response, ct);
         }
@@ -128,7 +143,9 @@ public sealed class OrdersApiClient(HttpClient http)
             using var response = await http.SendAsync(request, ct);
 
             if (response.IsSuccessStatusCode)
+            {
                 return new ApiResult(true);
+            }
 
             return await ParseErrorAsync(response, ct);
         }
@@ -142,27 +159,41 @@ public sealed class OrdersApiClient(HttpClient http)
         }
     }
 
+    private static async Task<ValidationProblemResponse?> TryReadProblemAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            return await response.Content.ReadFromJsonAsync<ValidationProblemResponse>(ct);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static async Task<ApiResult> ParseErrorAsync(HttpResponseMessage response, CancellationToken ct)
     {
+        var problem = await TryReadProblemAsync(response, ct);
+
         if (response.StatusCode == HttpStatusCode.NotFound)
-            return new ApiResult(false, "Запис не знайдено (404). Можливо, його вже видалили.");
+        {
+            return new ApiResult(false, problem?.Detail ?? problem?.Title ?? "Запис не знайдено (404).");
+        }
 
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
-            var problem = await response.Content.ReadFromJsonAsync<ValidationProblemResponse>(ct);
             return new ApiResult(false, problem?.Detail ?? problem?.Title ?? "Конфлікт бізнес-правила (409).");
         }
 
         if (response.StatusCode == HttpStatusCode.BadRequest)
         {
-            var problem = await response.Content.ReadFromJsonAsync<ValidationProblemResponse>(ct);
             return new ApiResult(
                 false,
-                Message: problem?.Title ?? "Дані не пройшли перевірку.",
+                Message: problem?.Detail ?? problem?.Title ?? "Дані не пройшли перевірку.",
                 Errors: problem?.Errors
             );
         }
 
-        return new ApiResult(false, $"Сервер повернув {(int)response.StatusCode}.");
+        return new ApiResult(false, problem?.Detail ?? problem?.Title ?? $"Сервер повернув {(int)response.StatusCode}.");
     }
 }

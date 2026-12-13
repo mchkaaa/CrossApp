@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using CrossApp.Core.Domain;
 
 namespace CrossApp.Core;

@@ -11,7 +11,7 @@ builder.Services.AddRazorComponents()
 var apiBaseUrl = builder.Configuration["Api:BaseUrl"]
     ?? throw new InvalidOperationException("Не задано ключ конфігурації Api:BaseUrl.");
 
-// Реєструємо типізований HttpClient для OrdersApiClient
+// Реєструємо типізований HttpClient для OrdersApiClient з базовою адресою API з конфігурації
 builder.Services.AddHttpClient<OrdersApiClient>(client =>
 {
     client.BaseAddress = new Uri(apiBaseUrl);

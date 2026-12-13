@@ -1,5 +1,3 @@
-using CrossApp.Core.Domain;
-
 namespace Infrastructure.Persistence;
 
 public sealed class OrderLineRow

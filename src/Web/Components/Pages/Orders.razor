@@ -10,6 +10,7 @@
     <a class="btn btn-primary" href="/orders/new">Створити замовлення</a>
 </div>
 
+<!-- [Додаткове 2] Пошук і сортування передаються на боці API, а не фільтруються в UI -->
 <div class="row g-2 mb-3">
     <div class="col-md-5">
         <input class="form-control"
@@ -80,6 +81,7 @@ else
                             Редагувати
                         </a>
 
+                        <!-- [Додаткове 1] Видалення з підтвердженням і оновленням списку без повного перезавантаження -->
                         @if (_pendingDeleteId == order.Id)
                         {
                             <button class="btn btn-sm btn-danger me-1"
@@ -112,12 +114,13 @@ else
     private bool _isLoading = true;
     private bool _isDeleting;
     private string? _error;
-    private string? _pendingDeleteId;
+    private string? _pendingDeleteId; // [Додаткове 1] ID рядка, для якого чекаємо підтвердження
 
-    private string _search = "";
-    private string _sortBy = "";
-    private bool _desc;
+    private string _search = ""; // [Додаткове 2] Пошук на боці API
+    private string _sortBy = ""; // [Додаткове 2] Сортування на боці API
+    private bool _desc; // [Додаткове 2] Напрямок сортування на боці API
 
+    // [Додаткове 4] Джерело токена скасування запиту
     private CancellationTokenSource? _cts;
 
     protected override async Task OnInitializedAsync()
@@ -127,8 +130,9 @@ else
 
     private CancellationToken ResetToken()
     {
-        _cts?.Cancel();
-        _cts?.Dispose();
+        // [Додаткове 4] Скасовуємо попередній запит і створюємо новий токен
+        _cts?.Cancel(); //зупиняє активний запит
+        _cts?.Dispose(); //звільняє сам об'єкт CancellationTokenSource, щоб не залишалося зайвих ресурсів у пам'яті.
         _cts = new CancellationTokenSource();
         return _cts.Token;
     }
@@ -148,10 +152,11 @@ else
 
     private async Task LoadOrdersAsync()
     {
-        var ct = ResetToken();
+        var ct = ResetToken(); // [Додаткове 4] Новий запит скасовує старий
         _isLoading = true;
         _error = null;
 
+        // [Додаткове 2] Передаємо search, sortBy та desc у query-параметри до API
         var result = await Api.ListAsync(
             page: 1,
             pageSize: 50,
@@ -161,7 +166,7 @@ else
             ct: ct
         );
 
-        if (ct.IsCancellationRequested)
+        if (ct.IsCancellationRequested) // [Додаткове 4] Ігноруємо результат скасованого запиту
             return;
 
         _isLoading = false;
@@ -175,8 +180,8 @@ else
         _orders = result.Data.Items;
     }
 
-    private void AskDelete(string id) => _pendingDeleteId = id;
-    private void CancelDelete() => _pendingDeleteId = null;
+    private void AskDelete(string id) => _pendingDeleteId = id; // [Додаткове 1] Показати підтвердження
+    private void CancelDelete() => _pendingDeleteId = null; // [Додаткове 1] Приховати підтвердження
 
     private async Task ConfirmDeleteAsync(string id)
     {
@@ -184,7 +189,7 @@ else
         _isDeleting = true;
         _error = null;
 
-        var result = await Api.DeleteAsync(id, ct);
+        var result = await Api.DeleteAsync(id, ct); // [Додаткове 1] Видалити через API
         if (ct.IsCancellationRequested)
             return;
 
@@ -197,11 +202,12 @@ else
             return;
         }
 
-        await LoadOrdersAsync();
+        await LoadOrdersAsync(); // [Додаткове 1] Оновити список без перезавантаження сторінки
     }
 
     public void Dispose()
     {
+        // [Додаткове 4] Скасовуємо активний запит при переході зі сторінки та чистимо _cts
         _cts?.Cancel();
         _cts?.Dispose();
     }

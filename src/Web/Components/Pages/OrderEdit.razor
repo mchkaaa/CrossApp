@@ -130,6 +130,7 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
+        // При зміні маршруту/параметра {Id} скасовуємо попередній запит і створюємо новий токен ct
         _cts?.Cancel();
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
@@ -147,8 +148,8 @@ else
         }
 
         _loadingInitial = true;
-        var result = await Api.GetByIdAsync(Id!, ct);
-        if (ct.IsCancellationRequested)
+        var result = await Api.GetByIdAsync(Id!, ct); // Передаємо токен скасування у запит
+        if (ct.IsCancellationRequested) // Якщо запит скасували — не оновлюємо стан сторінки
             return;
 
         _loadingInitial = false;
@@ -177,7 +178,7 @@ else
         _serverFieldErrors = null;
 
         var request = _model.ToRequest();
-        var ct = _cts?.Token ?? CancellationToken.None;
+        var ct = _cts?.Token ?? CancellationToken.None; // Використовуємо актуальний токен і під час збереження
 
         var result = _isEdit
             ? await Api.UpdateAsync(Id!, request, ct)
@@ -197,6 +198,7 @@ else
 
     public void Dispose()
     {
+        // При виході зі сторінки скасовуємо активний запит і прибираємо токен
         _cts?.Cancel();
         _cts?.Dispose();
     }

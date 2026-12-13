@@ -1,5 +1,3 @@
-using System;
-
 namespace CrossApp.Core.Events;
 
 public sealed class OrderChangedEventArgs(
