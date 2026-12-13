@@ -31,8 +31,6 @@ public sealed class OrderFormModel
         new OrderLineFormModel()
     ];
 
-    public decimal CalculatedTotal => Lines.Sum(l => l.Price * l.Quantity);
-
     public SaveOrderRequest ToRequest() =>
         new(
             CustomerId: CustomerId.Trim(),
